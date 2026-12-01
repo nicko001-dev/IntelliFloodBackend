@@ -1,18 +1,16 @@
-FROM python:3.12-slim
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /build
+COPY pom.xml .
+RUN mvn dependency:go-offline -B
+COPY src ./src
+RUN mvn clean package -DskipTests -B
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+FROM eclipse-temurin:21-jre-alpine
 WORKDIR /srv
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY app ./app
-COPY scripts ./scripts
-
-RUN useradd --create-home appuser && chown -R appuser:appuser /srv
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup && chown -R appuser:appgroup /srv
+COPY --from=build /build/target/*.jar app.jar
 USER appuser
-
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD python -c "import os, urllib.request as u; u.urlopen(f'http://localhost:{os.environ.get(\"PORT\", \"8000\")}/api/v1/health')"
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- "http://localhost:${PORT:-8000}/api/v1/health" >/dev/null || exit 1
+ENTRYPOINT ["sh", "-c", "exec java -jar /srv/app.jar --server.port=${PORT:-8000}"]

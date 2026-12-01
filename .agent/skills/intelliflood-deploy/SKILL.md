@@ -1,52 +1,33 @@
 ---
 name: intelliflood-deploy
 description: >-
-  Procédure de déploiement et conteneurisation Docker pour IntelliFloodBackend.
-  Utiliser pour construire l'image Docker, orchestrer PostgreSQL/Mosquitto via Compose,
-  configurer la production et vérifier l'état du service après déploiement.
+  Procédure de déploiement et conteneurisation Docker (Java 21 / Maven) pour IntelliFloodBackend sur Render.
+  Utiliser pour construire l'image Docker, configurer la production PostgreSQL/Gemini et vérifier le service.
 ---
 
-# Déploiement — IntelliFloodBackend
+# Déploiement — IntelliFloodBackend (Java 21 / Render)
 
-## Conteneurisation Docker (`Dockerfile` & `docker-compose.yml`)
-- **Build de l'image autonome (Render / registre)** :
-  ```bash
-  docker build -t intelliflood-backend:latest .
-  ```
-  Le `Dockerfile` écoute sur `${PORT:-8000}` pour s'adapter automatiquement au port dynamique injecté par Render (`PORT`).
-- **Stack standard (API + PostgreSQL 16)** :
-  ```bash
-  cp .env.example .env   # adapter les secrets avant le lancement
-  docker compose up -d --build
-  ```
-- **Avec broker MQTT Mosquitto (profil `mqtt`)** :
-  ```bash
-  docker compose --profile mqtt up -d --build
-  ```
-  Note : dans le réseau Docker Compose, `MQTT_HOST` doit pointer vers `mosquitto` (et non `localhost`), et en production `docker/mosquitto.conf` doit activer l'authentification et TLS (`allow_anonymous false`).
-- **Initialisation des données de démonstration** :
-  ```bash
-  docker compose exec api python -m scripts.seed
-  ```
+## Build de l'image Docker multi-stage (`Dockerfile`)
+```bash
+docker build -t intelliflood-backend-spring:latest .
+```
+- Stage 1 : `maven:3.9-eclipse-temurin-21` compile le JAR.
+- Stage 2 : `eclipse-temurin:21-jre-alpine` exécute `/srv/app.jar` sous `appuser` (non-root) sur `${PORT:-8000}` (compatible Render `$PORT` et local `8000`).
 
-## Prérequis de production (`app/config.py`)
-Vérifier dans `.env` avant de passer `ENVIRONMENT=production` :
-1. `ADMIN_API_KEY` : chaîne aléatoire d'au moins 16 caractères (jamais `change-me-admin-key`).
-2. `CORS_ORIGINS` : origines explicites de l'application (jamais `*`).
-3. `DATABASE_URL` : PostgreSQL (`postgresql://...`, normalisé automatiquement en `postgresql+psycopg://`).
-4. `POSTGRES_PASSWORD` : mot de passe fort dans `.env`.
-5. `TRUST_PROXY=true` si l'API est placée derrière un reverse proxy (nginx, Traefik, Cloudflare) afin que `RateLimiter` lise `X-Forwarded-For`.
+Test local simulant Render (`PORT=10000`) :
+```bash
+docker run -d --rm --name if-spring-test -e PORT=10000 -p 10000:10000 intelliflood-backend-spring:latest
+curl -fsS http://localhost:10000/api/v1/health
+docker stop if-spring-test
+```
 
-## Contrainte d'exécution (workers)
-- Conserver **1 seul worker Uvicorn** (`uvicorn app.main:app --host 0.0.0.0 --port 8000`) tant que `RateLimiter` (`app/ratelimit.py`) et `Hub` WebSocket (`app/services/realtime.py`) sont stockés en mémoire de processus.
-
-## Vérifications post-déploiement
-1. **Santé API + DB** :
-   ```bash
-   curl -fsS http://localhost:8000/api/v1/health
-   ```
-   Attendu : `{"status":"ok", ... , "database":"ok"}`.
-2. **Tests fournisseurs (avec `X-Admin-Key`)** :
-   - `POST /api/v1/admin/notifications/test-sms` pour valider la couverture Côte d'Ivoire du fournisseur SMS choisi (`twilio` / `africastalking`).
-   - `POST /api/v1/admin/ai/preview` pour valider le fournisseur IA configuré.
-3. **Latence alerte** : consulter `GET /api/v1/admin/stats/latency` après un scénario de test.
+## Prérequis de production (Render)
+1. **Variables obligatoires** (`StartupValidator` bloque sinon) :
+   - `SPRING_PROFILES_ACTIVE=prod` (ou `ENVIRONMENT=production`)
+   - `DATABASE_URL=jdbc:postgresql://...` (ou URL PostgreSQL Render)
+   - `ADMIN_API_KEY` (≥ 16 caractères aléatoires)
+   - `CORS_ORIGINS` (URL explicite du frontend, jamais `*`)
+   - `TRUST_PROXY=true` (pour que `RateLimitFilter` lise `X-Forwarded-For` derrière Render)
+2. **IA Gemini (optionnel, gratuit)** : `AI_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `AI_MODEL=gemini-2.5-flash-lite`.
+3. **Health Check Path Render** : `/api/v1/health`.
+4. **Seed initial** : lancer avec `INTELLIFLOOD_SEED=true` (ou argument `--seed`) au premier démarrage.

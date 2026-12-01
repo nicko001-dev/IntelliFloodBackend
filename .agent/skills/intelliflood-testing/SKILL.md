@@ -1,32 +1,29 @@
 ---
 name: intelliflood-testing
 description: >-
-  Guide de tests automatisés pour IntelliFloodBackend avec pytest.
+  Guide de tests automatisés pour IntelliFloodBackend avec JUnit 5, MockMvc et Maven (Java 21).
   Utiliser pour exécuter la suite de tests, diagnostiquer un échec ou écrire de nouveaux tests
-  (logique métier, API FastAPI, WebSocket, IA, SMS/Push mockés, MQTT).
+  (logique métier, API REST, pagination, rate-limit 429, IA Gemini mockée).
 ---
 
-# Tests — IntelliFloodBackend
+# Tests — IntelliFloodBackend (Java 21 / Maven)
 
-## Commandes de référence (alignées sur `.github/workflows/ci.yml`)
+## Commande de référence
 ```bash
-pytest -q
+JAVA_HOME=/Users/macbookairm1/.sdkman/candidates/java/21.0.5-tem mvn test
 ```
-Pour cibler un fichier précis :
+Cibler une classe de test :
 ```bash
-pytest -q tests/test_analysis.py
+JAVA_HOME=/Users/macbookairm1/.sdkman/candidates/java/21.0.5-tem mvn test -Dtest=ApiIntegrationTest
 ```
 
-## Organisation de la suite (`tests/`)
-- `tests/conftest.py` : fixtures partagées (`ENVIRONMENT=test`, base SQLite isolée, client FastAPI `TestClient`).
-- `tests/test_analysis.py` : tests unitaires purs de `app/services/analysis.py` (aucune DB requise).
-- `tests/test_api.py` : tests de bout en bout des routes REST et du WebSocket `/ws`.
-- `tests/test_messages_ai.py` : validation des sorties IA, garde-fous anti-invention, encodage GSM-7 et messages de secours.
-- `tests/test_providers_mqtt.py` : mocks des fournisseurs SMS/Push et ingestion MQTT (`handle_message()`).
+## Organisation de la suite (`src/test/java/com/intelliflood/`)
+- `AnalysisServiceTest` : tests unitaires purs de `AnalysisService` (filtrage médiane+MAD, pente, obstruction, règle combinée).
+- `MessageGuardrailsTest` : encodage GSM-7, blocage des ordres d'évacuation, chiffres autorisés.
+- `AiMessageServiceTest` : mocks HTTP (`HttpServer` JDK 21) pour Google Gemini (`source="ia"`, rejet hallucination, repli erreur 500 / clé absente).
+- `RateLimitFilterTest` : vérification du `429 Too Many Requests`, `X-RateLimit-*` et `Retry-After`.
+- `ApiIntegrationTest` : bout-en-bout `MockMvc` + Flyway + H2 (`200`, `201`, `400`, `401`, `404`, `409`, pagination `PageResponse`).
+- `OpenApiExportTest` : export automatique de `/openapi.json` vers `docs/openapi.json`.
 
-## Cas limites à couvrir pour toute nouvelle évolution
-1. **Capteurs & filtrage** : lectures hors plage (`< 2 cm` ou `> 400 cm`), valeurs aberrantes, `batch` dans le désordre et mesures différées (`state_updated=False`).
-2. **Machine à états des alertes** : escalade (`vert -> orange -> rouge`), désescalade sans doublon, cooldown anti-spam (`alert_cooldown_seconds`), retour au vert.
-3. **Sécurité** : `401` sans `X-API-Key` / `X-Admin-Key`, `403` sur point désactivé (`active=False`).
-4. **Fournisseurs externes** : toujours mocker les appels HTTP (`httpx`) et vérifier le comportement de repli (`fallback`).
-5. **Non-régression** : ne jamais marquer une tâche terminée sans avoir exécuté `pytest -q` après la dernière modification.
+## Règle de non-régression
+Ne jamais marquer une tâche terminée sans avoir exécuté `mvn test` avec `0` échec après la dernière modification.

@@ -13,3 +13,4 @@ firebase-*.json
 .idea/
 .vscode/
 docs/*.pdf
+target/
